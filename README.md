@@ -1,55 +1,120 @@
-#  AI Dungeon Narrator – Interactive Storytelling with Memory
+# AI Dungeon Narrator — Interactive Storytelling with Memory
 
-An **AI-powered text adventure game** where the model acts as a Dungeon Master, narrating scenarios and presenting choices.  
-Unlike typical story generators, this system **remembers past events** using a custom memory system to keep the story consistent.
+A PyQt6 desktop text-adventure game where a **local LLM (Mistral via Ollama)**
+acts as dungeon master: it narrates each scene and ends with exactly three
+numbered choices, streaming its reply into a chat-style window. Two custom
+data structures sit behind the narration — a story tree that records every
+scene/choice, and a priority queue of player-pinned facts that are injected
+into every prompt as "absolute facts" the model must not contradict. A threat
+manager additionally introduces a random enemy (Fire Golem, Skeleton Warrior,
+Orc, or Dragon) after enough turns, which the player defeats by using one of
+its listed weaknesses.
 
----
+## Features (wired in)
 
-##  Features
--  Interactive gameplay – user makes choices, AI continues the story.
--  **Memory persistence** – facts/events are stored and reinjected to maintain story consistency.
--  **Tree structure** – tracks branching storylines for replayability.
--  **Priority queue system** – ensures important memory facts are never forgotten.
--  **PyQt6 GUI** – clean interface with real-time streaming of responses.
--  Works with **local LLMs** (Mistral via Ollama API).
+- **Streaming narration** — replies stream token-by-token from Ollama's
+  `/api/generate` endpoint (`story_tree.py: query_ollama_streaming`), with a
+  Stop button. Enter sends; Shift+Enter adds a newline.
+- **Story tree** — each turn adds a `TreeNode` (scene, choice, threat state).
+  Normally only the previous scene + latest choice go into the prompt;
+  *Refresh* (or typing `full path`) includes/displays the whole path.
+  Deleting a message reverts to the parent node and rolls back threat state.
+- **Priority memory queue** — add facts from the UI in `priority: fact`
+  format (e.g. `6: I have a sword`); up to 10 are kept in a heap
+  (`story_queue.py`) and injected into every prompt. *Show Memories* lists
+  them; *Clear All* resets story, memories, and threat state.
+- **Threat system** (`threat_manager.py`, `enemies_type.json`) — a randomly
+  chosen enemy is revealed once the turn counter reaches 8 (and at most
+  every 8 turns after a defeat), with domain, powers, weaknesses, and hint
+  injected into the prompt. Typing an action containing a weakness keyword
+  defeats it deterministically, without an LLM call. All four committed
+  enemies have threat level 10, so the prompt applies the "flee or die"
+  rule set.
 
----
+## Tech stack
 
-##  Project Architecture
-```plaintext
-User Input --> GUI (PyQt6) --> LLM (via Ollama API)
-       |                                |
-       v                                v
-   Displayed <-- Memory Manager (Tree + Priority Queue)
-```
+- Python, PyQt6 (GUI)
+- Ollama running locally with the `mistral` model, called via `requests`
+- Standard-library `heapq` for the memory queue
 
-##  Installation & Setup
+No API keys or cloud services are used by the game.
 
+## Setup
 
-### 1️ Clone the Repository
+Prerequisites:
+
+- Python 3.9+ (the original README suggests 3.9–3.11)
+- [Ollama](https://ollama.com) installed and running, with the model pulled:
+
 ```bash
-git clone https://github.com/your-username/ai-dungeon-master.git
-cd ai-dungeon-master
+ollama pull mistral
+ollama serve   # if not already running; the app expects http://localhost:11434
 ```
 
-### Install Dependencies
+Clone and install (there is no `requirements.txt`):
+
 ```bash
-pip install pyqt6 re sys requests json
+git clone https://github.com/MuhammadAbdulrehman-bit/AI-Dungeon-Narrator.git
+cd AI-Dungeon-Narrator
+pip install PyQt6 requests
 ```
 
----
-## Requirements
-- Must have python 3.9-3.11 
-- Ollama for running mistral
+Run from the repo root — `threat_manager.py` opens `enemies_type.json` by
+relative path:
 
-## How to run the code
-Just find the main.py file in the directory and run it. Make sure that all dependencies are installed.
+```bash
+python main.py
+```
 
+## How to play
 
+1. Read the opening scene and type an action or a choice number (`1`, `2`,
+   `3`), then press Enter.
+2. Pin facts the narrator must respect via the memory box:
+   `priority: fact`, then *Add Memory*.
+3. Type `full path` to see the story so far, or click *Refresh* to force the
+   full path into the next prompt.
+4. When an enemy appears, use one of its weaknesses in your action to defeat
+   it — or flee, since every enemy is threat level 10.
 
-## Pictures
-<img width="1646" height="871" alt="Image 1" src="https://github.com/user-attachments/assets/a369d0a7-3680-4b84-9c3a-05e9e382df11" />
-<img width="1665" height="569" alt="Image 2" src="https://github.com/user-attachments/assets/315d68df-a65d-49f8-9d77-cd9b17fc9ac1" />
-<img width="1660" height="482" alt="image 3" src="https://github.com/user-attachments/assets/c0ad6fdc-cd83-45fb-84e3-735ad69af8ce"/>
-<img width="818" height="1002" alt="image 4" src="https://github.com/user-attachments/assets/554c6a02-f784-4a20-a96c-e0597d3312b5"/>
+## Project structure
 
+```text
+main.py            PyQt6 chat UI, prompt assembly, game loop
+story_tree.py      TreeNode, prompt builders, Ollama streaming client
+story_queue.py     Priority-heap memory (max 10 facts)
+threat_manager.py  Enemy scheduling, defeat checks, threat history/rollback
+enemies_type.json  Enemy definitions (4 enemies, all threat level 10)
+sda.py             Unrelated leftover script — not part of the game (see below)
+llama_env/         Committed Windows virtualenv — not needed to run the game
+```
+
+## Environment variables
+
+None. The Ollama endpoint (`http://localhost:11434`) and model name
+(`mistral`) are hard-coded in `story_tree.py`; edit them there to use a
+different host/model.
+
+## Limitations / not wired in
+
+- **Requires Ollama + `mistral` running locally.** There is no timeout or
+  error handling around the Ollama request, so if Ollama is down the app
+  will hang or raise instead of showing a friendly error. Streaming runs on
+  the UI thread (kept responsive with `processEvents()`), so the window can
+  feel sluggish during generation.
+- **Memory is manual and session-only.** Facts are only what the player
+  types in; nothing is extracted automatically, and nothing is saved to
+  disk — closing the app loses the story and memories. The queue also has a
+  bug on the eviction path (`story_queue.py`): once 10 memories are stored,
+  adding a higher-priority one raises an error instead of evicting the
+  lowest.
+- **The tree does not branch in the UI.** Children are recorded, but there
+  is no way to revisit an alternative branch other than deleting messages
+  to step back.
+- Roughly the second half of `main.py` is a commented-out earlier version of
+  `send_message`; `query_ollama` (non-streaming) and `remove_by_index` are
+  defined but unused.
+- `sda.py` is an unrelated VirusTotal lookup snippet, not imported by the
+  game — it contains a hard-coded API key and should be removed (and the
+  key rotated) rather than reused. `llama_env/` is a committed Windows
+  virtualenv that bloats the clone; neither is needed.
